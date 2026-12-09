@@ -4,8 +4,9 @@
   "plugins": [
     {
       "name": "karnel-hello",
-      "repo": "israelmarques1024-dotcom/karnel-plugins",
+      "repo": "Korv-LabsOFC/karnel-plugins",
       "ref": "main",
+      "commit": "9af3209120329790b86bfa17715e9b2be028aa85",
       "path": "plugins/karnel-hello",
       "version": "1.0.0",
       "description": "Minimal official plugin used to validate the Karnel plugin flow.",
@@ -19,7 +20,7 @@
     },
     {
       "name": "karnel-env-paths",
-      "repo": "israelmarques1024-dotcom/karnel-env-paths",
+      "repo": "Korv-LabsOFC/karnel-env-paths",
       "ref": "v1.0.0",
       "commit": "702f880af88efbb4ed8417fcd02edb1093df26b5",
       "version": "1.0.0",
