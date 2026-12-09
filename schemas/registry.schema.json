@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/israelmarques1024-dotcom/karnel-plugins/blob/main/schemas/registry.schema.json",
+  "$id": "https://github.com/Korv-LabsOFC/karnel-plugins/blob/main/schemas/registry.schema.json",
   "title": "Karnel approved plugin registry",
   "description": "Schema v1 for the Karnel Termux approved plugin registry.",
   "type": "object",

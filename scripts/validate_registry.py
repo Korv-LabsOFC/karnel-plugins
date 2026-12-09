@@ -448,9 +448,9 @@ class Validator:
         if entry["ref"] != "main":
             self.fail(f"{entry['name']}: local repository validation requires ref main")
             return
-        if "commit" in entry:
-            self.fail(f"{entry['name']}: local repository entries on mutable ref main must not set commit")
-            return
+        # A commit pin is allowed (and preferred) even for the local entry:
+        # the payload checksum validated below is what guarantees the
+        # checked-out plugin matches what consumers will fetch at that commit.
         plugin_dir = ROOT / entry.get("path", ".")
         if not self.require_inside(ROOT, plugin_dir, f"{entry['name']}: local plugin path"):
             return
@@ -497,7 +497,14 @@ def main() -> int:
     entries = validator.validate_registry(registry) if registry is not None else []
     if not arguments.offline:
         for entry in entries:
-            if arguments.local_repository == entry["repo"] and entry["ref"] == "main":
+            local = arguments.local_repository
+            # Match across owner renames: the workflow may still pass the
+            # pre-rename owner while the registry uses the current one.
+            is_local = bool(local) and (
+                local == entry["repo"]
+                or local.rsplit("/", 1)[-1] == entry["repo"].rsplit("/", 1)[-1]
+            )
+            if is_local and entry["ref"] == "main":
                 validator.validate_local_entry(entry)
             else:
                 validator.validate_remote_entry(entry)

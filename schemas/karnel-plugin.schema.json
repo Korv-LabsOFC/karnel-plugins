@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/israelmarques1024-dotcom/karnel-plugins/blob/main/schemas/karnel-plugin.schema.json",
+  "$id": "https://github.com/Korv-LabsOFC/karnel-plugins/blob/main/schemas/karnel-plugin.schema.json",
   "title": "Karnel plugin manifest",
   "description": "Schema v1 for karnel-plugin.json. Bash plugins are trusted code, not sandboxed extensions.",
   "type": "object",
