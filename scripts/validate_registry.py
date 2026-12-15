@@ -14,6 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
@@ -37,6 +38,8 @@ REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 PATH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 CHECKSUM_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 LICENSE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,63}$")
+OFFICIAL_REPOSITORY = "Korv-LabsOFC/karnel-plugins"
+OFFICIAL_PLUGIN_NAME = "karnel-hello"
 CAPABILITIES = {
     "network",
     "filesystem-read",
@@ -66,6 +69,56 @@ ENTRY_REQUIRED = {
     "checksum",
 }
 ENTRY_ALLOWED = ENTRY_REQUIRED | {"commit", "path", "capabilities"}
+
+
+def normalize_repository_identity(value: Any) -> tuple[str, str] | None:
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip()
+    if not candidate:
+        return None
+
+    if candidate.casefold().startswith("git@"):
+        prefix, separator, path = candidate.partition(":")
+        if not separator or prefix.casefold() != "git@github.com":
+            return None
+    elif "://" in candidate:
+        try:
+            parsed = urlsplit(candidate)
+            hostname = parsed.hostname
+            port = parsed.port
+        except ValueError:
+            return None
+        scheme = parsed.scheme.casefold()
+        if scheme not in {"https", "ssh"} or hostname is None or hostname.casefold() != "github.com":
+            return None
+        if port is not None or parsed.query or parsed.fragment:
+            return None
+        if scheme == "ssh" and parsed.username != "git":
+            return None
+        if scheme == "https" and (parsed.username is not None or parsed.password is not None):
+            return None
+        path = parsed.path.lstrip("/")
+    else:
+        if ":" in candidate or "\\" in candidate:
+            return None
+        path = candidate
+
+    if path.endswith("/"):
+        path = path[:-1]
+    if path.casefold().endswith(".git"):
+        path = path[:-4]
+    if path.count("/") != 1:
+        return None
+    owner, repository = path.split("/", 1)
+    if not REPO_RE.fullmatch(f"{owner}/{repository}") or ".." in repository:
+        return None
+    return owner.casefold(), repository.casefold()
+
+
+def repositories_match(left: Any, right: Any) -> bool:
+    left_identity = normalize_repository_identity(left)
+    return left_identity is not None and left_identity == normalize_repository_identity(right)
 
 
 class Validator:
@@ -415,6 +468,25 @@ class Validator:
                 command_owners[command] = entry["name"]
         return valid_entries
 
+    def validate_official_repository_owner(
+        self,
+        entries: list[dict[str, Any]],
+        local_repository: str | None,
+    ) -> None:
+        if not repositories_match(local_repository, OFFICIAL_REPOSITORY):
+            return
+        official_identity = normalize_repository_identity(OFFICIAL_REPOSITORY)
+        for index, entry in enumerate(entries):
+            if entry.get("name") != OFFICIAL_PLUGIN_NAME:
+                continue
+            identity = normalize_repository_identity(entry.get("repo"))
+            owner = entry["repo"].split("/", 1)[0] if isinstance(entry.get("repo"), str) else None
+            if identity != official_identity or owner != "Korv-LabsOFC":
+                self.fail(
+                    f"registry.plugins[{index}]: {OFFICIAL_PLUGIN_NAME} must use the canonical repository "
+                    f"{OFFICIAL_REPOSITORY} in the official registry"
+                )
+
     def validate_remote_entry(self, entry: dict[str, Any]) -> None:
         with tempfile.TemporaryDirectory(prefix="karnel-registry-") as temporary:
             checkout = Path(temporary) / "repository"
@@ -495,15 +567,11 @@ def main() -> int:
             validator.validate_schema_definition(schema, str(schema_path))
     registry = validator.load_json(REGISTRY_PATH)
     entries = validator.validate_registry(registry) if registry is not None else []
+    validator.validate_official_repository_owner(entries, arguments.local_repository)
     if not arguments.offline:
         for entry in entries:
             local = arguments.local_repository
-            # Match across owner renames: the workflow may still pass the
-            # pre-rename owner while the registry uses the current one.
-            is_local = bool(local) and (
-                local == entry["repo"]
-                or local.rsplit("/", 1)[-1] == entry["repo"].rsplit("/", 1)[-1]
-            )
+            is_local = repositories_match(local, entry["repo"])
             if is_local and entry["ref"] == "main":
                 validator.validate_local_entry(entry)
             else:

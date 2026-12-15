@@ -85,6 +85,14 @@ absolutos, `..` ou refs com caracteres especiais. A CI exige nomes e repositóri
 únicos, combinações `repo`/`path` únicas, source acessível, manifesto idêntico aos metadados, licença e arquivos
 de comando exatos.
 
+A CI compara a identidade do checkout local com `repo` usando owner e repositório
+completos, normalizando URLs HTTPS/SSH, caixa e sufixo `.git`; o campo `repo`
+continua exigindo `owner/repo`. Em PRs, a validação usa o repositório-base; em
+pushes, usa o repositório que recebeu o push. Em forks, somente uma entrada cuja
+identidade completa corresponda ao fork usa o checkout local; as demais são
+validadas pela fonte declarada. O owner canônico `Korv-LabsOFC` só é exigido ao
+validar o registry oficial.
+
 ## Revisão
 
 Não aprove o próprio PR de registry. Todo PR precisa passar pela CI e pelos
