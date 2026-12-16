@@ -3,10 +3,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+import os
+import shutil
+import subprocess
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-
 import validate_registry as registry
 
 
@@ -145,6 +148,103 @@ class ValidateRegistryTests(unittest.TestCase):
             changed = self.make_validator()
             changed.validate_manifest(plugin_dir, entry)
             self.assertTrue(any("payload checksum does not match" in error for error in changed.errors))
+
+    def test_karnel_hello_pin_resolves_tag_to_recorded_commit(self) -> None:
+        pin_ref = "registry-pin-karnel-hello-9af3209"
+        pin_commit = "9af3209120329790b86bfa17715e9b2be028aa85"
+        with (ROOT / "registry.json").open(encoding="utf-8") as file:
+            official_entry = next(
+                entry for entry in json.load(file)["plugins"] if entry["name"] == "karnel-hello"
+            )
+        self.assertEqual(official_entry["repo"], "Korv-LabsOFC/karnel-plugins")
+        self.assertEqual(official_entry["ref"], pin_ref)
+        self.assertEqual(official_entry["commit"], pin_commit)
+        self.assertEqual(official_entry["path"], "plugins/karnel-hello")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source"
+            bare = root / "mirror.git"
+            subprocess.run(
+                ["git", "init", "--initial-branch=main", str(source)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            plugin_dir = source / official_entry["path"]
+            plugin_dir.parent.mkdir(parents=True)
+            shutil.copytree(ROOT / official_entry["path"], plugin_dir)
+            subprocess.run(
+                ["git", "-C", str(source), "add", official_entry["path"]],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            git_identity = [
+                "-c",
+                "user.name=Karnel Test",
+                "-c",
+                "user.email=karnel-test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "tag.gpgSign=false",
+            ]
+            subprocess.run(
+                ["git", "-C", str(source), *git_identity, "commit", "-m", "fixture"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            resolved_commit = subprocess.run(
+                ["git", "-C", str(source), "rev-parse", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            subprocess.run(
+                ["git", "-C", str(source), *git_identity, "tag", "-a", pin_ref, resolved_commit, "-m", "fixture pin"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            subprocess.run(
+                ["git", "init", "--bare", str(bare)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(source), "remote", "add", "origin", str(bare)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(source), "push", "origin", "refs/heads/main", f"refs/tags/{pin_ref}"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            resolution_entry = dict(official_entry)
+            resolution_entry["repo"] = "ExampleOwner/example-plugin"
+            resolution_entry["commit"] = resolved_commit
+            remote_url = f"https://github.com/{resolution_entry['repo']}.git"
+            git_url_config = f"url.{bare.as_uri()}.insteadOf"
+            validator = self.make_validator()
+            with patch.dict(
+                os.environ,
+                {
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": git_url_config,
+                    "GIT_CONFIG_VALUE_0": remote_url,
+                    "GIT_CONFIG_GLOBAL": os.devnull,
+                    "GIT_CONFIG_SYSTEM": os.devnull,
+                },
+            ):
+                validator.validate_remote_entry(resolution_entry)
+            self.assertEqual(validator.errors, [])
 
     def test_symbolic_links_in_plugin_payload_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

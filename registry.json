@@ -5,7 +5,7 @@
     {
       "name": "karnel-hello",
       "repo": "Korv-LabsOFC/karnel-plugins",
-      "ref": "main",
+      "ref": "registry-pin-karnel-hello-9af3209",
       "commit": "9af3209120329790b86bfa17715e9b2be028aa85",
       "path": "plugins/karnel-hello",
       "version": "1.0.0",
