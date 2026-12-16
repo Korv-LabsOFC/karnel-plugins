@@ -87,6 +87,14 @@ class ValidateRegistryTests(unittest.TestCase):
         self.assertEqual(identities, {("korv-labsofc", "karnel-plugins")})
         self.assertTrue(registry.repositories_match(forms[1], forms[0]))
 
+    def test_repository_identity_rejects_query_and_explicit_port(self) -> None:
+        for value in (
+            "https://github.com/owner/repo?tab=readme",
+            "https://github.com:443/owner/repo",
+        ):
+            with self.subTest(value=value):
+                self.assertIsNone(registry.normalize_repository_identity(value))
+
     def test_repository_identity_requires_both_owner_and_repository(self) -> None:
         self.assertFalse(
             registry.repositories_match(
