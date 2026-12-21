@@ -121,6 +121,15 @@ def repositories_match(left: Any, right: Any) -> bool:
     return left_identity is not None and left_identity == normalize_repository_identity(right)
 
 
+def _unique_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate object key {key!r}")
+        result[key] = value
+    return result
+
+
 class Validator:
     def __init__(
         self,
@@ -141,8 +150,8 @@ class Validator:
     def load_json(self, path: Path) -> Any | None:
         try:
             with path.open(encoding="utf-8") as file:
-                return json.load(file)
-        except (OSError, json.JSONDecodeError) as error:
+                return json.load(file, object_pairs_hook=_unique_object_pairs)
+        except (OSError, json.JSONDecodeError, ValueError) as error:
             self.fail(f"{path}: invalid JSON: {error}")
             return None
 

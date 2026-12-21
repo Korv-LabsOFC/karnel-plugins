@@ -21,6 +21,41 @@ class ValidateRegistryTests(unittest.TestCase):
             manifest_schema = json.load(file)
         return registry.Validator(False, set(), registry_schema, manifest_schema)
 
+    def test_load_json_accepts_unique_keys_at_every_object_depth(self) -> None:
+        content = '{"top":1,"nested":{"child":2},"items":[{"first":3,"second":4}]}'
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "unique.json"
+            path.write_text(content, encoding="utf-8")
+
+            validator = self.make_validator()
+            self.assertEqual(
+                validator.load_json(path),
+                {"top": 1, "nested": {"child": 2}, "items": [{"first": 3, "second": 4}]},
+            )
+            self.assertEqual(validator.errors, [])
+
+    def test_load_json_rejects_duplicate_keys_at_every_object_depth(self) -> None:
+        invalid_documents = {
+            "top-level": '{"name":"first","name":"second"}',
+            "nested": '{"nested":{"name":"first","name":"second"}}',
+            "object-in-array": '{"items":[{"name":"first","name":"second"}]}',
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            for label, content in invalid_documents.items():
+                with self.subTest(label=label):
+                    path = Path(temporary) / f"{label}.json"
+                    path.write_text(content, encoding="utf-8")
+                    validator = self.make_validator()
+                    with patch.object(validator, "fail", wraps=validator.fail) as fail:
+                        loaded = validator.load_json(path)
+
+                    self.assertIsNone(loaded)
+                    fail.assert_called_once()
+                    self.assertEqual(len(validator.errors), 1)
+                    self.assertIn("invalid JSON", validator.errors[0])
+                    self.assertIn("duplicate object key", validator.errors[0])
+                    self.assertNotIn("Traceback", validator.errors[0])
+
     def make_entry(self, path: str = "plugins/demo") -> dict[str, object]:
         return {
             "name": "demo",
