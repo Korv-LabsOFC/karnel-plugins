@@ -40,6 +40,8 @@ CHECKSUM_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 LICENSE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,63}$")
 OFFICIAL_REPOSITORY = "Korv-LabsOFC/karnel-plugins"
 OFFICIAL_PLUGIN_NAME = "karnel-hello"
+GIT_CLONE_TIMEOUT_SECONDS = 300
+GIT_REV_PARSE_TIMEOUT_SECONDS = 30
 CAPABILITIES = {
     "network",
     "filesystem-read",
@@ -508,13 +510,35 @@ class Validator:
                 f"https://github.com/{entry['repo']}.git",
                 str(checkout),
             ]
-            clone = subprocess.run(command, capture_output=True, text=True)
+            try:
+                clone = subprocess.run(
+                    command,
+                    capture_output=True,
+                    text=True,
+                    timeout=GIT_CLONE_TIMEOUT_SECONDS,
+                )
+            except subprocess.TimeoutExpired:
+                self.fail(
+                    f"{entry['name']}: git clone timed out after {GIT_CLONE_TIMEOUT_SECONDS}s "
+                    f"for {entry['repo']}@{entry['ref']}"
+                )
+                return
             if clone.returncode:
                 self.fail(f"{entry['name']}: repository is not accessible at {entry['repo']}@{entry['ref']}: {clone.stderr.strip()}")
                 return
-            commit = subprocess.run(
-                ["git", "-C", str(checkout), "rev-parse", "HEAD"], capture_output=True, text=True
-            )
+            try:
+                commit = subprocess.run(
+                    ["git", "-C", str(checkout), "rev-parse", "HEAD"],
+                    capture_output=True,
+                    text=True,
+                    timeout=GIT_REV_PARSE_TIMEOUT_SECONDS,
+                )
+            except subprocess.TimeoutExpired:
+                self.fail(
+                    f"{entry['name']}: git rev-parse timed out after "
+                    f"{GIT_REV_PARSE_TIMEOUT_SECONDS}s"
+                )
+                return
             if commit.returncode:
                 self.fail(f"{entry['name']}: cannot resolve fetched commit")
                 return
