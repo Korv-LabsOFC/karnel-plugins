@@ -21,6 +21,12 @@ Karnel. Ela não é uma certificação de segurança nem cria isolamento.
 - Uma mudança aprovada no registry requer uma release do Karnel para se tornar parte do snapshot confiado pelos clientes.
 - Remoções urgentes ou revogações devem ser registradas em PR revisado e comunicadas em advisory de segurança quando necessário.
 
+## Renovação do Snapshot e das Dependências da CI
+
+- Revise mensalmente o timestamp `UBUNTU_SNAPSHOT`, os pins APT de jq/ShellCheck e o lock Python do workflow `Validate Registry`; regenere o lock com a versão de `pip-tools` fixada em `requirements/ci.in`.
+- Atualize antes do ciclo mensal quando houver uma correção de segurança relevante aplicável, inclusive CVE.
+- Renove qualquer snapshot ou pin em no máximo 90 dias. Após a renovação, execute o workflow completo em Ubuntu 26.04 e preserve o check `Schema, source, manifest and commands`.
+
 ## Governança Recomendada
 
 - Proteja `main` contra pushes diretos.
