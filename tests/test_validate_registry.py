@@ -192,6 +192,60 @@ class ValidateRegistryTests(unittest.TestCase):
             changed.validate_manifest(plugin_dir, entry)
             self.assertTrue(any("payload checksum does not match" in error for error in changed.errors))
 
+    def test_remote_clone_timeout_is_reported_and_cleans_temporary_directory(self) -> None:
+        validator = self.make_validator()
+        temporary_directories: list[Path] = []
+
+        def timeout_clone(command: list[str], **kwargs: object) -> None:
+            temporary_directories.append(Path(command[-1]).parent)
+            raise subprocess.TimeoutExpired(command, timeout=kwargs["timeout"])
+
+        with patch.object(registry.subprocess, "run", side_effect=timeout_clone) as run:
+            with patch.object(validator, "validate_manifest") as validate_manifest:
+                validator.validate_remote_entry(self.make_entry())
+
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.kwargs["timeout"], registry.GIT_CLONE_TIMEOUT_SECONDS)
+        self.assertEqual(
+            validator.errors,
+            [
+                f"demo: git clone timed out after {registry.GIT_CLONE_TIMEOUT_SECONDS}s "
+                "for ExampleOwner/example-plugin@main"
+            ],
+        )
+        validate_manifest.assert_not_called()
+        self.assertEqual(len(temporary_directories), 1)
+        self.assertFalse(temporary_directories[0].exists())
+
+    def test_remote_rev_parse_timeout_is_reported_and_cleans_temporary_directory(self) -> None:
+        validator = self.make_validator()
+        temporary_directories: list[Path] = []
+
+        def clone_then_timeout(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str] | None:
+            if command[1] == "clone":
+                temporary_directories.append(Path(command[-1]).parent)
+                return subprocess.CompletedProcess(command, 0, "", "")
+            temporary_directories.append(Path(command[2]).parent)
+            raise subprocess.TimeoutExpired(command, timeout=kwargs["timeout"])
+
+        with patch.object(registry.subprocess, "run", side_effect=clone_then_timeout) as run:
+            with patch.object(validator, "validate_manifest") as validate_manifest:
+                validator.validate_remote_entry(self.make_entry())
+
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(
+            [call.kwargs["timeout"] for call in run.call_args_list],
+            [registry.GIT_CLONE_TIMEOUT_SECONDS, registry.GIT_REV_PARSE_TIMEOUT_SECONDS],
+        )
+        self.assertEqual(
+            validator.errors,
+            [f"demo: git rev-parse timed out after {registry.GIT_REV_PARSE_TIMEOUT_SECONDS}s"],
+        )
+        validate_manifest.assert_not_called()
+        self.assertEqual(len(temporary_directories), 2)
+        self.assertEqual(temporary_directories[0], temporary_directories[1])
+        self.assertFalse(temporary_directories[0].exists())
+
     def test_karnel_hello_pin_resolves_tag_to_recorded_commit(self) -> None:
         pin_ref = "registry-pin-karnel-hello-9af3209"
         pin_commit = "9af3209120329790b86bfa17715e9b2be028aa85"
