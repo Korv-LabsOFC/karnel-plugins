@@ -6,6 +6,8 @@ from pathlib import Path
 import os
 import shutil
 import subprocess
+from contextlib import redirect_stderr
+from io import StringIO
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,6 +112,76 @@ class ValidateRegistryTests(unittest.TestCase):
             )
         }
         return manifest, entry
+
+    def run_main_with_local_commit(self, options: list[str]) -> tuple[int, str, list[list[str]]]:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copytree(ROOT / "schemas", root / "schemas")
+            _, entry = self.create_plugin(root / "plugins" / "demo")
+            entry.update(
+                {
+                    "repo": "ExampleOwner/example-plugin",
+                    "ref": "main",
+                    "path": "plugins/demo",
+                    "commit": "a" * 40,
+                }
+            )
+            registry_path = root / "registry.json"
+            registry_path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": 1,
+                        "description": "Test registry",
+                        "plugins": [entry],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            stderr = StringIO()
+            with (
+                patch.multiple(
+                    registry,
+                    ROOT=root,
+                    REGISTRY_PATH=registry_path,
+                    SCHEMA_PATHS=(
+                        root / "schemas" / "registry.schema.json",
+                        root / "schemas" / "karnel-plugin.schema.json",
+                    ),
+                ),
+                patch.object(
+                    sys,
+                    "argv",
+                    ["validate_registry.py", *options, "--local-repository", "ExampleOwner/example-plugin"],
+                ),
+                patch("subprocess.run", wraps=subprocess.run) as run,
+                redirect_stderr(stderr),
+            ):
+                exit_code = registry.main()
+            commands = [list(call.args[0]) for call in run.call_args_list]
+            return exit_code, stderr.getvalue(), commands
+
+    def test_local_main_entry_rejects_commit_without_resolving_head(self) -> None:
+        exit_code, error_output, commands = self.run_main_with_local_commit([])
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("local entry at ref main must not define commit", error_output)
+        self.assertFalse(any(command[0] == "git" for command in commands))
+
+    def test_offline_local_repository_still_rejects_main_commit(self) -> None:
+        exit_code, error_output, commands = self.run_main_with_local_commit(["--offline"])
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("local entry at ref main must not define commit", error_output)
+        self.assertEqual(commands, [])
+
+    def test_main_commit_pin_is_not_rejected_for_a_remote_repository(self) -> None:
+        validator = self.make_validator()
+        entry = self.make_entry()
+        entry["commit"] = "a" * 40
+
+        validator.validate_local_main_commit_pin([entry], "AnotherOwner/another-repository")
+
+        self.assertEqual(validator.errors, [])
 
     def test_repository_identity_normalizes_https_ssh_case_and_git_suffix(self) -> None:
         forms = (
@@ -288,6 +360,24 @@ class ValidateRegistryTests(unittest.TestCase):
             ):
                 validator.validate_remote_entry(resolution_entry)
             self.assertEqual(validator.errors, [])
+
+            mismatched_entry = dict(resolution_entry)
+            mismatched_entry["commit"] = "0" * 40
+            mismatched = self.make_validator()
+            with patch.dict(
+                os.environ,
+                {
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": git_url_config,
+                    "GIT_CONFIG_VALUE_0": remote_url,
+                    "GIT_CONFIG_GLOBAL": os.devnull,
+                    "GIT_CONFIG_SYSTEM": os.devnull,
+                },
+            ):
+                mismatched.validate_remote_entry(mismatched_entry)
+            self.assertTrue(
+                any("fetched commit does not match registry commit" in error for error in mismatched.errors)
+            )
 
     def test_symbolic_links_in_plugin_payload_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
