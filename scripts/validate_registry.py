@@ -496,6 +496,19 @@ class Validator:
                     f"{OFFICIAL_REPOSITORY} in the official registry"
                 )
 
+    def validate_local_main_commit_pin(
+        self,
+        entries: list[dict[str, Any]],
+        local_repository: str | None,
+    ) -> None:
+        for index, entry in enumerate(entries):
+            if (
+                entry["ref"] == "main"
+                and "commit" in entry
+                and repositories_match(local_repository, entry["repo"])
+            ):
+                self.fail(f"registry.plugins[{index}]: local entry at ref main must not define commit")
+
     def validate_remote_entry(self, entry: dict[str, Any]) -> None:
         with tempfile.TemporaryDirectory(prefix="karnel-registry-") as temporary:
             checkout = Path(temporary) / "repository"
@@ -529,9 +542,6 @@ class Validator:
         if entry["ref"] != "main":
             self.fail(f"{entry['name']}: local repository validation requires ref main")
             return
-        # A commit pin is allowed (and preferred) even for the local entry:
-        # the payload checksum validated below is what guarantees the
-        # checked-out plugin matches what consumers will fetch at that commit.
         plugin_dir = ROOT / entry.get("path", ".")
         if not self.require_inside(ROOT, plugin_dir, f"{entry['name']}: local plugin path"):
             return
@@ -577,6 +587,7 @@ def main() -> int:
     registry = validator.load_json(REGISTRY_PATH)
     entries = validator.validate_registry(registry) if registry is not None else []
     validator.validate_official_repository_owner(entries, arguments.local_repository)
+    validator.validate_local_main_commit_pin(entries, arguments.local_repository)
     if not arguments.offline:
         for entry in entries:
             local = arguments.local_repository
