@@ -289,6 +289,73 @@ class ValidateRegistryTests(unittest.TestCase):
                 validator.validate_remote_entry(resolution_entry)
             self.assertEqual(validator.errors, [])
 
+    def test_local_plugin_path_accepts_direct_and_internal_symlink_ancestor(self) -> None:
+        path_cases = (
+            ("plugins/demo", "plugins/demo", False),
+            ("alias/plugins/demo", "physical/plugins/demo", True),
+        )
+        for entry_path, layout_path, use_alias in path_cases:
+            with self.subTest(entry_path=entry_path):
+                with tempfile.TemporaryDirectory() as temporary:
+                    root = Path(temporary) / "checkout"
+                    root.mkdir()
+                    plugin_dir = root / layout_path
+                    plugin_dir.mkdir(parents=True)
+                    if use_alias:
+                        (root / "alias").symlink_to(
+                            root / "physical",
+                            target_is_directory=True,
+                        )
+                    _, registry_fields = self.create_plugin(plugin_dir)
+                    entry = self.make_entry(entry_path)
+                    entry.update(registry_fields)
+
+                    validator = self.make_validator()
+                    with patch.object(registry, "ROOT", root):
+                        validator.validate_local_entry(entry)
+
+                    self.assertEqual(validator.errors, [])
+
+    def test_local_plugin_path_rejects_external_symlink_ancestor(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root = base / "checkout"
+            outside = base / "outside"
+            root.mkdir()
+            plugin_dir = outside / "plugins" / "demo"
+            plugin_dir.mkdir(parents=True)
+            (root / "alias").symlink_to(outside, target_is_directory=True)
+            _, registry_fields = self.create_plugin(plugin_dir)
+            entry = self.make_entry("alias/plugins/demo")
+            entry.update(registry_fields)
+
+            validator = self.make_validator()
+            with patch.object(registry, "ROOT", root):
+                validator.validate_local_entry(entry)
+
+            self.assertEqual(len(validator.errors), 1)
+            self.assertIn("escapes the plugin directory", validator.errors[0])
+
+    def test_local_validation_rejects_symbolic_links_inside_plugin_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "checkout"
+            plugin_dir = root / "plugins" / "demo"
+            plugin_dir.mkdir(parents=True)
+            _, registry_fields = self.create_plugin(plugin_dir)
+            external_file = Path(temporary) / "outside.txt"
+            external_file.write_text("outside\n", encoding="utf-8")
+            (plugin_dir / "linked.txt").symlink_to(external_file)
+            entry = self.make_entry("plugins/demo")
+            entry.update(registry_fields)
+
+            validator = self.make_validator()
+            with patch.object(registry, "ROOT", root):
+                validator.validate_local_entry(entry)
+
+            self.assertTrue(
+                any("plugin payload must not contain symbolic links" in error for error in validator.errors)
+            )
+
     def test_symbolic_links_in_plugin_payload_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
